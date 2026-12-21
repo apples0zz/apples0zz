@@ -47,7 +47,10 @@ def silence(p, key):
 def transcribe(p, keys):
     import numpy as np
     from faster_whisper import WhisperModel
-    m = WhisperModel("medium.en", device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
+    if "--gpu" in sys.argv or os.environ.get("RIP_GPU") == "1":   # NVIDIA card: much faster transcription
+        m = WhisperModel("medium.en", device="cuda", compute_type="float16")
+    else:
+        m = WhisperModel("medium.en", device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
     prompt = PROMPT + " " + p.get("vocab", "")
     for key in keys:
         out = C.analysis(p, key, "words")

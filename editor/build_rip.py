@@ -37,6 +37,21 @@ SUB_Y = {"split": 540, "full": 1655}               # subtitle pill centers
 SUB_H = 200
 
 
+GPU = "--gpu" in sys.argv or os.environ.get("RIP_GPU") == "1"   # NVIDIA: decode with CUDA, encode with NVENC
+
+
+def venc(quality=19):
+    """video encoder args: NVENC on an NVIDIA card (--gpu), else libx264."""
+    if GPU:
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(quality + 2), "-b:v", "0",
+                "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(quality), "-pix_fmt", "yuv420p"]
+
+
+def hw_in():
+    return ["-hwaccel", "cuda"] if GPU else []
+
+
 def sh(cmd, log=None):
     subprocess.run(cmd, check=True, stderr=open(log, "w") if log else None)
 
@@ -330,8 +345,8 @@ def cut(p, T, off, outdir):
     if os.path.exists(done) and os.path.exists(selp) and open(selp).read() == ";\n".join(fc):
         return cam_o.replace(".mp4", ".mov"), pov_o          # same cuts as last time: reuse
     open(selp, "w").write(";\n".join(fc))
-    enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"]
-    sh(["ffmpeg", "-hide_banner", "-y", "-t", f"{end:.2f}", "-i", C.src_path(p, "cam"), "-t", f"{end + max(off, 0):.2f}",
+    enc = venc(17)
+    sh(["ffmpeg", "-hide_banner", "-y", *hw_in(), "-t", f"{end:.2f}", "-i", C.src_path(p, "cam"), *hw_in(), "-t", f"{end + max(off, 0):.2f}",
         "-i", pov_path(p), "-filter_complex_script", selp,
         "-map", "[cv]", "-map", "[ca]", *enc, "-c:a", "pcm_s16le", cam_o.replace(".mp4", ".mov"),
         "-map", "[pv]", *enc, pov_o], log=os.path.join(outdir, "cut.log"))
@@ -444,7 +459,7 @@ def build(p, pieces, tag, test=None):
         args += ["-loop", "1", "-framerate", "30000/1001"] + extra_in[e:e + 2]
     lim = ["-t", str(test)] if test else ["-t", f"{total:.3f}"]
     sh(["ffmpeg", "-hide_banner", "-y", *args, "-filter_complex_script", fcp, "-map", "[v]", "-map", "[a]", *lim,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30000/1001",
+        *venc(19), "-r", "30000/1001",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out], log=out + ".log")
     print("master ->", out)
     return out, total
@@ -453,7 +468,8 @@ def build(p, pieces, tag, test=None):
 def deliver(master, total):
     base = master.replace("_master.mp4", "")
     vb = int(min(8000, (380 * 8 * 1024) / total - 200))
-    sh(["ffmpeg", "-v", "error", "-y", "-i", master, "-c:v", "libx264", "-preset", "medium", "-b:v", f"{vb}k",
+    enc = (["-c:v", "h264_nvenc", "-preset", "p6", "-rc", "vbr"] if GPU else ["-c:v", "libx264", "-preset", "medium"])
+    sh(["ffmpeg", "-v", "error", "-y", "-i", master, *enc, "-b:v", f"{vb}k",
         "-maxrate", "8000k", "-bufsize", "10000k", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", base + "_1080p.mp4"])
     sh(["ffmpeg", "-v", "error", "-y", "-i", master, "-vf", "scale=720:-2", "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "26", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", base + "_preview720.mp4"])
