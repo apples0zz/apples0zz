@@ -15,7 +15,7 @@ Layout (from Sophie's mockups, Dec 2026):
   solo   one bubble (teal ring) and a "<NAME> SOLO" pill, for takeover episodes ("solo": "Aiden").
 Subtitles are both speakers in one white pill, each word in its speaker's color (Montserrat ExtraBold).
 """
-import json, os, re, subprocess, sys, wave
+import json, math, os, re, subprocess, sys, wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -24,16 +24,17 @@ import common as C, subs, music, sfxlib, faces
 
 W, H = 1080, 1920
 FPS, HALF, SR = C.FPS, C.HALF, C.SR
-FONT = os.path.join(C.EDITOR, "fonts", "Montserrat-ExtraBold.ttf")
+FONT = os.path.join(C.EDITOR, "fonts", "LuckiestGuy-Regular.ttf")   # Gholdengo Haters display font
 VSFONT = os.path.join(C.EDITOR, "fonts", "PermanentMarker-Regular.ttf")
-COL = {"Sophie": (255, 92, 196), "Aiden": (74, 44, 158), "solo": (64, 214, 226)}
+COL = {"Sophie": (255, 92, 196), "Aiden": (150, 110, 255), "solo": (64, 214, 226)}
 PILL = (238, 249, 250)
 INK = (16, 16, 24)
-GRAD = ((142, 80, 255), (18, 184, 106))         # purple -> green
+GRAD = ((96, 40, 200), (10, 150, 90))           # purple -> green (top to bottom)
+import ghbrand as GB
 BUB = {"Sophie": (238, 268), "Aiden": (842, 268)}  # bubble centers
 D, RING = 352, 20                                  # face diameter, ring width
 BAND_Y, BAND_H = 600, 756                          # card camera band in the split layout
-SUB_Y = {"split": 540, "full": 1655}               # subtitle pill centers
+SUB_Y = {"split": 1250, "full": 1655}               # subtitle pill centers
 SUB_H = 200
 
 
@@ -94,7 +95,7 @@ def font(size, path=FONT):
     return ImageFont.truetype(path, size)
 
 
-def pill(text_parts, size=70, padx=30, pady=24, radius=30, bg=PILL):
+def pill(text_parts, size=70, padx=30, pady=24, radius=30, bg=(24, 16, 34)):
     """text_parts: [(text, color), ...] on one rounded white pill."""
     f = font(size)
     full = "".join(t for t, _ in text_parts)
@@ -107,19 +108,37 @@ def pill(text_parts, size=70, padx=30, pady=24, radius=30, bg=PILL):
     ImageDraw.Draw(sh_).rounded_rectangle((8, 12, 8 + pw, 12 + ph), radius=radius, fill=(30, 10, 60, 70))
     img = Image.alpha_composite(img, sh_.filter(ImageFilter.GaussianBlur(6)))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((8, 8, 8 + pw, 8 + ph), radius=radius, fill=bg)
+    d.rounded_rectangle((8, 8, 8 + pw, 8 + ph), radius=radius, fill=bg, outline=GB.GOLD, width=max(4, size // 12))
     x = 8 + padx - l
     for txt, col in text_parts:
-        d.text((x, 8 + pady - asc), txt, font=f, fill=col)
+        d.text((x, 8 + pady - asc), txt, font=f, fill=col, stroke_width=max(2, size // 22), stroke_fill=INK)
         x += f.getlength(txt)
+    return img
+
+
+def caption(parts, size=74):
+    """subtitle: chunky outlined words in the speaker colors (Gholdengo Haters style)."""
+    f = font(size)
+    w = int(sum(f.getlength(t) for t, _ in parts)) + 60
+    img = Image.new("RGBA", (w, int(size * 1.9)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    x, y = 30, int(size * 0.35)
+    for t, col in parts:
+        d.text((x + 4, y + 7), t, font=f, fill=INK, stroke_width=10, stroke_fill=INK)
+        d.text((x, y), t, font=f, fill=col, stroke_width=10, stroke_fill=INK)
+        x += f.getlength(t)
     return img
 
 
 def gradient():
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    k = np.clip((xx / W) * 0.85 + (yy / H) * 0.15, 0, 1)[..., None]
+    k = np.clip((yy / H) * 0.9 + (xx / W) * 0.1, 0, 1)[..., None]
     a, b = np.array(GRAD[0], np.float32), np.array(GRAD[1], np.float32)
-    return Image.fromarray((a * (1 - k) + b * k).astype(np.uint8), "RGB").convert("RGBA")
+    cv = Image.fromarray((a * (1 - k) + b * k).astype(np.uint8), "RGB").convert("RGBA")
+    pat = GB.coin_pattern(W, H, (0, 0, 0), alpha=50, seed=9)
+    a_ = pat.split()[3].point(lambda v: max(0, v - 205)); pat.putalpha(a_)
+    cv.alpha_composite(pat)
+    return cv
 
 
 def paste_c(cv, sprite, cx, cy):
@@ -127,40 +146,48 @@ def paste_c(cv, sprite, cx, cy):
 
 
 def base_split(p, out):
-    """gradient + bottom panel: SOPHIE vs AIDEN score labels (battle) or the episode title."""
+    """Gholdengo Haters base: gradient + coins, gold bars around the table band, logo, and the bottom panel
+    (A-style scoreboard on battle episodes, else the episode + challenge)."""
     cv = gradient()
-    if p.get("solo"):
-        pass
-    elif p.get("battle"):
-        paste_c(cv, pill([("SOPHIE", COL["Sophie"])], size=74, padx=30, pady=26, radius=34), 268, 1440)
-        paste_c(cv, pill([("AIDEN", COL["Aiden"])], size=74, padx=30, pady=26, radius=34), 812, 1440)
-        d = ImageDraw.Draw(cv)
-        d.text((540, 1430), "vs", font=font(96, VSFONT), fill=INK, anchor="mm")
-    if not p.get("battle"):
-        d = ImageDraw.Draw(cv)
-        d.text((540, 1462), f"EPISODE {p['episode']}", font=font(56), fill=(255, 255, 255), anchor="mm")
-        words, lines, cur = p["challenge"].upper().split(), [], ""
-        for w in words:
-            if len(cur) + len(w) + 1 > 20 and cur:
-                lines.append(cur); cur = w
-            else:
-                cur = (cur + " " + w).strip()
-        lines.append(cur)
-        y = 1560
-        for ln in lines[:3]:
-            paste_c(cv, pill([(ln, COL["Aiden"])], size=60, padx=28, pady=20, radius=26), 540, y); y += 116
+    d = ImageDraw.Draw(cv)
+    d.rectangle((0, BAND_Y - 14, W, BAND_Y), fill=GB.GOLD); d.rectangle((0, BAND_Y + BAND_H, W, BAND_Y + BAND_H + 14), fill=GB.GOLD)
+    d.rectangle((0, BAND_Y - 18, W, BAND_Y - 14), fill=INK); d.rectangle((0, BAND_Y + BAND_H + 14, W, BAND_Y + BAND_H + 18), fill=INK)
+    if not p.get("solo"):
+        paste_c(cv, GB.coin(150), 540, 250)
+    lg = GB.logo(560)
+    paste_c(cv, lg, 540, 1478)
+    panel = (40, 1590, W - 40, 1830)
+    d.rounded_rectangle(panel, 44, fill=(14, 10, 20), outline=GB.GOLD, width=8)
+    if p.get("battle"):
+        d.text((270, 1640), "SOPHIE", font=font(62), fill=COL["Sophie"], anchor="mm", stroke_width=5, stroke_fill=INK)
+        d.text((810, 1640), "AIDEN", font=font(62), fill=COL["Aiden"], anchor="mm", stroke_width=5, stroke_fill=INK)
+        paste_c(cv, GB.outlined("VS", FONT, 84, GB.RED, sw=8), 540, 1706)
+    else:
+        d.text((540, 1650), f"EPISODE {p['episode']}", font=font(60), fill=GB.GOLD, anchor="mm", stroke_width=5, stroke_fill=INK)
+        txt = p["challenge"].upper()
+        sz = 54
+        while font(sz).getlength(txt) > 940 and sz > 30: sz -= 2
+        d.text((540, 1745), txt, font=font(sz), fill=(255, 255, 255), anchor="mm", stroke_width=4, stroke_fill=INK)
     cv.save(out)
 
 
 def bubbles_png(p, out, only):
-    """the ring around one face bubble (and the SOLO pill)."""
+    """gold coin-rim ring around one face bubble, a thin speaker-colored inner ring and a name tag (plus the SOLO pill)."""
     cv = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(cv)
-    for who in [only]:
-        cx, cy = bubble_center(p, who)
-        col = COL["solo"] if p.get("solo") else COL[who]
-        r = D / 2 + RING
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=col, width=RING + 1)
+    cx, cy = bubble_center(p, only)
+    col = COL["solo"] if p.get("solo") else COL[only]
+    r = D / 2 + RING
+    d.ellipse((cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4), outline=INK, width=6)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=GB.GOLD, width=RING + 1)
+    for k in range(60):   # coin ridges
+        a = k / 60 * math.tau
+        d.line((cx + (r - 3) * math.cos(a), cy + (r - 3) * math.sin(a), cx + (r - RING + 4) * math.cos(a), cy + (r - RING + 4) * math.sin(a)),
+               fill=GB.GOLD_D, width=3)
+    r2 = D / 2 + 2
+    d.ellipse((cx - r2, cy - r2, cx + r2, cy + r2), outline=col, width=7)
+    tag = GB.outlined(only.upper(), FONT, 52, col, sw=7)
+    paste_c(cv, tag, cx, cy + D / 2 + RING + 30)
     if p.get("solo"):
         paste_c(cv, pill([(f"{p['solo'].upper()} SOLO", COL["solo"])], size=74, padx=30, pady=26, radius=34), 336, 215)
     cv.save(out)
@@ -235,9 +262,17 @@ def score_pngs(p, T, outdir):
     for i, (a, b, sc) in enumerate(states):
         cv = Image.new("RGBA", (W, 200), (0, 0, 0, 0))
         d = ImageDraw.Draw(cv)
-        for who, x in (("Sophie", 268), ("Aiden", 812)):
+        for who, x in (("Sophie", 270), ("Aiden", 810)):
             n = sc[who]
-            d.text((x, 100), f"{n} HIT{'S' if n != 1 else ''}", font=font(78), fill=INK, anchor="mm")
+            if n == 0:
+                d.text((x, 100), "0 HITS", font=font(50), fill=(150, 140, 160), anchor="mm")
+            elif n <= 4:
+                c = GB.coin(70, slash=False)
+                for k in range(n):
+                    cv.alpha_composite(c, (int(x - n * 39 + k * 78 + 4), 65))
+            else:
+                cv.alpha_composite(GB.coin(70, slash=False), (x - 95, 65))
+                d.text((x + 30, 100), f"x{n}", font=font(66), fill=GB.GOLD, anchor="mm", stroke_width=6, stroke_fill=INK)
         path = os.path.join(outdir, f"score_{i}.png"); cv.save(path)
         out.append((a, b, path))
     return out
@@ -314,7 +349,7 @@ def sub_track(lines, total, out):
             parts, prev = [], None
             for j, (w, spk) in enumerate(l["words"]):
                 parts.append((("" if j == 0 else " ") + w.upper(), COL[spk]))
-            sp = pill(parts)
+            sp = caption(parts)
             s = pops[k]
             if sp.width > W - 20:
                 s *= (W - 20) / sp.width
@@ -474,7 +509,7 @@ def build(p, pieces, tag, test=None):
         if TABLE:
             fc.append(f"[{cur}][{idx}:v]overlay=0:90:enable='between(t,{a:.3f},{b:.3f})'[sc{idx}]")
         else:
-            fc.append(f"[{cur}][{idx}:v]overlay=0:{1560 - 100}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
+            fc.append(f"[{cur}][{idx}:v]overlay=0:{1630}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
         cur, idx = f"sc{idx}", idx + 1
     fc.append(f"[{cur}]format=yuv420p[v]")
     mutex = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mute) or "0"
