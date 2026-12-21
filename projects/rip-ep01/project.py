@@ -22,3 +22,11 @@ PROJECT = {
     "short_full": [],
     "vocab": "Delta Rain, 30th Celebration, Black Bolt, White Flare, elite trainer box, tin, dispenser, Gholdengo",
 }
+
+# aesthetic unboxing cut (card camera only; times are CARD CAMERA seconds)
+PROJECT["aesthetic"] = dict(title="UNBOXING EVERYTHING", music=[480], shots=[
+    (64, 6, "DELTA REIGN ELITE TRAINER BOXES", 0.28), (112, 5, "", 0.35), (150, 5, "PROMO", 0.5),
+    (216, 5, "DELTA REIGN", 0.58), (268, 5, "BOOSTER BUNDLE", 0.5), (332, 5, "MINI TINS", 0.42),
+    (418, 6, "MEWTWO FIGURE COLLECTION", 0.55), (446, 4, "", 0.35), (498, 5, "ULTRA-PREMIUM COLLECTION", 0.45),
+    (526, 5, "", 0.5), (574, 4, "CLASSIC COLLECTION", 0.25), (664, 5, "KYUREM COLLECTION", 0.55),
+    (750, 4, "", 0.5), (786, 6, "ARCEUS V", 0.35)])
