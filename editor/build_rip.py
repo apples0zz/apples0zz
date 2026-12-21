@@ -37,6 +37,7 @@ SUB_Y = {"split": 540, "full": 1655}               # subtitle pill centers
 SUB_H = 200
 
 
+TABLE = "--table" in sys.argv   # format 2: card camera only, full screen, our real audio
 GPU = "--gpu" in sys.argv or os.environ.get("RIP_GPU") == "1"   # NVIDIA: decode with CUDA, encode with NVENC
 
 
@@ -242,6 +243,31 @@ def score_pngs(p, T, outdir):
     return out
 
 
+def table_tops(p, T, scores, outdir):
+    """format 2 top strip (1080x200): "EP N" pill + the score (battle) as small pills."""
+    states = scores or [(0.0, T.total + 1, None)]
+    out = []
+    for i, (a, b, png) in enumerate(states):
+        cv = Image.new("RGBA", (W, 200), (0, 0, 0, 0))
+        paste_c(cv, pill([(f"EP {p['episode']}", COL["Aiden"])], size=54, padx=24, pady=18, radius=24), 120, 60)
+        if png:
+            sc = re.findall(r"score_(\d+)", png)
+            n = score_counts(p, T)[i]
+            paste_c(cv, pill([(f"SOPHIE {n['Sophie']}", COL["Sophie"]), ("  vs  ", INK), (f"AIDEN {n['Aiden']}", COL["Aiden"])],
+                             size=54, padx=26, pady=18, radius=24), 640, 60)
+        path = os.path.join(outdir, f"tabletop_{i}.png"); cv.save(path)
+        out.append((a, b, path))
+    return out
+
+
+def score_counts(p, T):
+    ev = sorted((T.at("cam", t), who) for t, who, *_ in p.get("hits", []) if T.at("cam", t) is not None)
+    s, out = {"Sophie": 0, "Aiden": 0}, [{"Sophie": 0, "Aiden": 0}]
+    for t, who in ev:
+        s[who] += 1; out.append(dict(s))
+    return out
+
+
 # ---------------------------------------------------------------- subtitles (one pill, colored per speaker)
 def sub_lines(p, T):
     words = {"cam": subs.load_words(p, "cam")}
@@ -373,14 +399,17 @@ def build(p, pieces, tag, test=None):
     # graphics
     g = lambda n: os.path.join(outdir, n)
     base_split(p, g("base.png")); mask_png(g("mask.png"))
-    for w_ in who_list(p):
+    who = [] if TABLE else who_list(p)
+    for w_ in who:
         bubbles_png(p, g(f"ring_{w_}.png"), w_)
-    size = face_cmds(p, T, g("faces.cmd"))
+    size = face_cmds(p, T, g("faces.cmd")) if who else {}
     lines = sub_lines(p, T)
     subs.write_srt([dict(a=l["a"], b=l["b"], spk=l["words"][0][1], text=" ".join(w for w, _ in l["words"])) for l in lines],
                    g("subs.srt"))
     sub_track(lines, total, g("subs.mov"))
     scores = score_pngs(p, T, outdir)
+    if TABLE:   # top strip: episode pill, plus the live score on battle episodes
+        scores = table_tops(p, T, scores, outdir)
 
     # full-screen windows (edit time)
     full = []
@@ -389,6 +418,8 @@ def build(p, pieces, tag, test=None):
         if oa is not None and ob is not None and ob > oa:
             full.append((oa, ob))
     fullx = p.get("full_x", 0.5)
+    if TABLE:
+        full = [(0.0, total + 1)]
 
     # audio: voice + soft sfx + lofi bed
     track = np.zeros(int((total + 2) * SR), np.float32)
@@ -411,7 +442,6 @@ def build(p, pieces, tag, test=None):
     music.bed(mus_wav, total, [(0.0, total, p.get("music", [738, 282, 970, 400]))])
 
     # composite
-    who = who_list(p)
     ring_idx = {w_: 8 + len(scores) + i for i, w_ in enumerate(who)}
     bw = int(1920 * BAND_H / 1080) // 2 * 2
     fh_w = int(1920 * H / 1080) // 2 * 2
@@ -420,9 +450,10 @@ def build(p, pieces, tag, test=None):
           f"[pa]scale={bw}:{BAND_H},crop={W}:{BAND_H}:{(bw - W) // 2}:0[band]",
           f"[base][band]overlay=0:{BAND_Y}:shortest=1[s1]",
           f"[pb]scale={fh_w}:{H},crop={W}:{H}:{int((fh_w - W) * fullx)}:0[full]",
-          f"[s1][full]overlay=0:0:enable='{windows_expr(full)}'[s2]",
-          f"[0:v]sendcmd=f='{os.path.relpath(g('faces.cmd')).replace(os.sep, '/')}',split={len(who)}" + "".join(f"[c{i}]" for i in range(len(who))),
-          f"[4:v]format=gray,split={len(who)}" + "".join(f"[m{i}]" for i in range(len(who)))]
+          f"[s1][full]overlay=0:0:enable='{windows_expr(full)}'[s2]"]
+    if who:
+        fc += [f"[0:v]sendcmd=f='{os.path.relpath(g('faces.cmd')).replace(os.sep, '/')}',split={len(who)}" + "".join(f"[c{i}]" for i in range(len(who))),
+               f"[4:v]format=gray,split={len(who)}" + "".join(f"[m{i}]" for i in range(len(who)))]
     cur = "s2"
     for i, w_ in enumerate(who):
         S = size[w_]
@@ -440,7 +471,10 @@ def build(p, pieces, tag, test=None):
     extra_in = []
     for a, b, png in scores:
         extra_in += ["-i", png]
-        fc.append(f"[{cur}][{idx}:v]overlay=0:{1560 - 100}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
+        if TABLE:
+            fc.append(f"[{cur}][{idx}:v]overlay=0:90:enable='between(t,{a:.3f},{b:.3f})'[sc{idx}]")
+        else:
+            fc.append(f"[{cur}][{idx}:v]overlay=0:{1560 - 100}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
         cur, idx = f"sc{idx}", idx + 1
     fc.append(f"[{cur}]format=yuv420p[v]")
     mutex = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mute) or "0"
@@ -453,7 +487,7 @@ def build(p, pieces, tag, test=None):
     args = ["-i", cam_cut, "-i", pov_cut, "-loop", "1", "-framerate", "30000/1001", "-i", g("base.png"),
             "-loop", "1", "-framerate", "30000/1001", "-i", g("base.png"), "-loop", "1", "-framerate", "30000/1001", "-i", g("mask.png"),
             "-i", g("subs.mov"), "-i", sfx_wav, "-i", mus_wav]
-    for w_ in who_list(p):
+    for w_ in who:
         extra_in += ["-i", g(f"ring_{w_}.png")]
     for e in range(0, len(extra_in), 2):
         args += ["-loop", "1", "-framerate", "30000/1001"] + extra_in[e:e + 2]
@@ -481,9 +515,13 @@ if __name__ == "__main__":
     test = float(sys.argv[sys.argv.index("--test") + 1]) if "--test" in sys.argv else None
     if "--short" in sys.argv:
         pieces, tag = p["short"], "short"
+    elif TABLE and p.get("table_short"):
+        pieces, tag = p["table_short"], "table"
     else:
         pieces = p["timeline"] or [("cam", p.get("start", 0.0), p.get("end", dur_of(C.src_path(p, "cam"))))]
         tag = "episode"
+    if TABLE and not tag.startswith("table"):
+        tag = "table_" + tag
     if test:
         a = pieces[0]
         pieces = [(a[0], a[1], min(a[2], a[1] + test * 1.6))]

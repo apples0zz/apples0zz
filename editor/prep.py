@@ -22,6 +22,10 @@ def download(p, key):
         return dst
     if "drive" in s:  # Google Drive file id (needs drive.usercontent.google.com allowed in the network settings)
         sh("curl", "-sSL", "-o", dst, f"https://drive.usercontent.google.com/download?id={s['drive']}&export=download&confirm=t")
+        if open(dst, "rb").read(15).lower().startswith(b"<!doctype html"):
+            os.remove(dst)
+            sys.exit(f"{key}: Google Drive wants a sign-in for this file, so it isn't shared by link like the others. "
+                     "Move it into the shared footage folder (or share it 'anyone with the link'), then run prep again.")
     elif "path" in s:
         os.symlink(os.path.abspath(s["path"]), dst)
     return dst
