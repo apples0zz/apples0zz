@@ -136,11 +136,11 @@ def base_split(p, out):
     cv.save(out)
 
 
-def bubbles_png(p, out):
-    """rings (and the SOLO pill) drawn over the face bubbles."""
+def bubbles_png(p, out, only):
+    """the ring around one face bubble (and the SOLO pill)."""
     cv = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(cv)
-    for who in who_list(p):
+    for who in [only]:
         cx, cy = bubble_center(p, who)
         col = COL["solo"] if p.get("solo") else COL[who]
         r = D / 2 + RING
@@ -156,6 +156,47 @@ def who_list(p):
 
 def bubble_center(p, who):
     return (842, 280) if p.get("solo") else BUB[who]
+
+
+def presence(p, T, who):
+    """edit-time windows where `who` is in the cam shot (from the raw face detections; gaps and blips < 2 s ignored)."""
+    raw = json.load(open(os.path.join(p["work"], "analysis", "cam_faces_raw.json")))
+    det = np.array(sorted(r[0] for r in raw.get(who, [])))
+    if p.get("solo") or not len(det):
+        return None
+    step = 0.5
+    grid = np.arange(0, det[-1] + 2, step)
+    near = np.array([np.any(np.abs(det - g) <= 1.0) for g in grid])
+    def runs(v, val):
+        out, i = [], 0
+        while i < len(v):
+            j = i
+            while j < len(v) and v[j] == val: j += 1
+            if v[i] == val: out.append((i, j))
+            i = max(j, i + 1)
+        return out
+    for i, j in runs(near, False):           # short absences: keep the bubble
+        if (j - i) * step < 2.0: near[i:j] = True
+    for i, j in runs(near, True):            # short blips of presence: ignore
+        if (j - i) * step < 2.0: near[i:j] = False
+    ws = []
+    for c_, key, a, b, o in T.segs:
+        ts = np.arange(a, b, step)
+        on = [bool(near[min(int(t / step), len(near) - 1)]) if t / step < len(near) else False for t in ts]
+        k = 0
+        while k < len(on):
+            if on[k]:
+                m = k
+                while m < len(on) and on[m]: m += 1
+                ws.append((o + k * step, o + min(m * step, b - a)))
+                k = m
+            else:
+                k += 1
+    merged = []
+    for a, b in ws:
+        if merged and a - merged[-1][1] < 0.05: merged[-1] = (merged[-1][0], b)
+        else: merged.append((a, b))
+    return merged
 
 
 def mask_png(out):
@@ -284,13 +325,17 @@ def cut(p, T, off, outdir):
     fc = [f"[0:v]fps=30000/1001,select='{sel}',scale=1920:1080,setsar=1,setpts=N/FRAME_RATE/TB[cv]",
           f"[0:a]aresample={SR},aformat=channel_layouts=stereo,asetnsamples=n=48,aselect='{asel}',asetpts=N/SR/TB[ca]",
           f"[1:v]{pov_pre}fps=30000/1001,select='{sel}',scale=1920:1080,setsar=1,setpts=N/FRAME_RATE/TB[pv]"]
-    open(selp, "w").write(";\n".join(fc))
     cam_o, pov_o = os.path.join(outdir, "cam_cut.mp4"), os.path.join(outdir, "pov_cut.mp4")
+    done = os.path.join(outdir, "cut.done")
+    if os.path.exists(done) and os.path.exists(selp) and open(selp).read() == ";\n".join(fc):
+        return cam_o.replace(".mp4", ".mov"), pov_o          # same cuts as last time: reuse
+    open(selp, "w").write(";\n".join(fc))
     enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"]
     sh(["ffmpeg", "-hide_banner", "-y", "-t", f"{end:.2f}", "-i", C.src_path(p, "cam"), "-t", f"{end + max(off, 0):.2f}",
         "-i", pov_path(p), "-filter_complex_script", selp,
         "-map", "[cv]", "-map", "[ca]", *enc, "-c:a", "pcm_s16le", cam_o.replace(".mp4", ".mov"),
         "-map", "[pv]", *enc, pov_o], log=os.path.join(outdir, "cut.log"))
+    open(done, "w").write("ok")
     return cam_o.replace(".mp4", ".mov"), pov_o
 
 
@@ -312,7 +357,9 @@ def build(p, pieces, tag, test=None):
 
     # graphics
     g = lambda n: os.path.join(outdir, n)
-    base_split(p, g("base.png")); bubbles_png(p, g("rings.png")); mask_png(g("mask.png"))
+    base_split(p, g("base.png")); mask_png(g("mask.png"))
+    for w_ in who_list(p):
+        bubbles_png(p, g(f"ring_{w_}.png"), w_)
     size = face_cmds(p, T, g("faces.cmd"))
     lines = sub_lines(p, T)
     subs.write_srt([dict(a=l["a"], b=l["b"], spk=l["words"][0][1], text=" ".join(w for w, _ in l["words"])) for l in lines],
@@ -350,6 +397,7 @@ def build(p, pieces, tag, test=None):
 
     # composite
     who = who_list(p)
+    ring_idx = {w_: 8 + len(scores) + i for i, w_ in enumerate(who)}
     bw = int(1920 * BAND_H / 1080) // 2 * 2
     fh_w = int(1920 * H / 1080) // 2 * 2
     fc = [f"[2:v]format=rgba[base]",
@@ -364,11 +412,14 @@ def build(p, pieces, tag, test=None):
     for i, w_ in enumerate(who):
         S = size[w_]
         cx, cy = bubble_center(p, w_)
+        pr = presence(p, T, w_)
+        en = "" if pr is None else f":enable='{windows_expr(pr)}'"
         fc += [f"[c{i}]crop@{w_}={S}:{S}:0:0,scale={D}:{D},format=rgba[f{i}]",
                f"[f{i}][m{i}]alphamerge[fa{i}]",
-               f"[{cur}][fa{i}]overlay={cx - D // 2}:{cy - D // 2}[b{i}]"]
-        cur = f"b{i}"
-    fc += [f"[{cur}][3:v]overlay=0:0[r]",
+               f"[{cur}][fa{i}]overlay={cx - D // 2}:{cy - D // 2}{en}[b{i}]",
+               f"[b{i}][{ring_idx[w_]}:v]overlay=0:0{en}[bb{i}]"]
+        cur = f"bb{i}"
+    fc += [f"[{cur}]null[r]",
            f"[r][5:v]overlay=0:y='if({windows_expr(full)},{SUB_Y['full'] - SUB_H // 2},{SUB_Y['split'] - SUB_H // 2})':eof_action=pass[sb]"]
     cur, idx = "sb", 8
     extra_in = []
@@ -385,8 +436,10 @@ def build(p, pieces, tag, test=None):
     fcp = g("fc.txt"); open(fcp, "w").write(";\n".join(fc))
     out = os.path.join(p["work"], "out", f"{p['name']}_{tag}_master.mp4")
     args = ["-i", cam_cut, "-i", pov_cut, "-loop", "1", "-framerate", "30000/1001", "-i", g("base.png"),
-            "-loop", "1", "-framerate", "30000/1001", "-i", g("rings.png"), "-loop", "1", "-framerate", "30000/1001", "-i", g("mask.png"),
+            "-loop", "1", "-framerate", "30000/1001", "-i", g("base.png"), "-loop", "1", "-framerate", "30000/1001", "-i", g("mask.png"),
             "-i", g("subs.mov"), "-i", sfx_wav, "-i", mus_wav]
+    for w_ in who_list(p):
+        extra_in += ["-i", g(f"ring_{w_}.png")]
     for e in range(0, len(extra_in), 2):
         args += ["-loop", "1", "-framerate", "30000/1001"] + extra_in[e:e + 2]
     lim = ["-t", str(test)] if test else ["-t", f"{total:.3f}"]
