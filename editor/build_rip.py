@@ -421,7 +421,7 @@ def build(p, pieces, tag, test=None):
           f"[base][band]overlay=0:{BAND_Y}:shortest=1[s1]",
           f"[pb]scale={fh_w}:{H},crop={W}:{H}:{int((fh_w - W) * fullx)}:0[full]",
           f"[s1][full]overlay=0:0:enable='{windows_expr(full)}'[s2]",
-          f"[0:v]sendcmd=f='{g('faces.cmd')}',split={len(who)}" + "".join(f"[c{i}]" for i in range(len(who))),
+          f"[0:v]sendcmd=f='{os.path.relpath(g('faces.cmd')).replace(os.sep, '/')}',split={len(who)}" + "".join(f"[c{i}]" for i in range(len(who))),
           f"[4:v]format=gray,split={len(who)}" + "".join(f"[m{i}]" for i in range(len(who)))]
     cur = "s2"
     for i, w_ in enumerate(who):
