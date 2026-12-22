@@ -17,7 +17,7 @@ Subtitles are both speakers in one white pill, each word in its speaker's color 
 """
 import json, math, os, re, subprocess, sys, wave
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C, subs, music, sfxlib, faces
@@ -32,7 +32,7 @@ INK = (16, 16, 24)
 GRAD = ((96, 40, 200), (10, 150, 90))           # purple -> green (top to bottom)
 import ghbrand as GB
 BUB = {"Sophie": (160, 168), "Aiden": (920, 168)}  # bubble centers (simple layout: small, top corners)
-D, RING = 250, 12                                  # face diameter, ring width
+D, RING = 262, 14                                  # face diameter, ring width
 BAND_Y, BAND_H = 330, 1110                         # card camera band in the split layout
 SUB_Y = {"split": 1515, "full": 1640}               # subtitle pill centers
 SUB_H = 200
@@ -151,7 +151,6 @@ def base_split(p, out):
     cv = gradient()
     d = ImageDraw.Draw(cv)
     d.rectangle((0, BAND_Y - 8, W, BAND_Y), fill=GB.GOLD); d.rectangle((0, BAND_Y + BAND_H, W, BAND_Y + BAND_H + 8), fill=GB.GOLD)
-    paste_c(cv, GB.logo(400), 540, 168)
     if not p.get("battle"):
         txt = f"EP {p['episode']}  \u2022  {p['challenge'].upper()}"
         sz = 40
@@ -167,14 +166,11 @@ def bubbles_png(p, out, only):
     cx, cy = bubble_center(p, only)
     col = COL["solo"] if p.get("solo") else COL[only]
     r = D / 2 + RING
-    d.ellipse((cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4), outline=INK, width=6)
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=GB.GOLD, width=RING + 1)
-    for k in range(60):   # coin ridges
-        a = k / 60 * math.tau
-        d.line((cx + (r - 3) * math.cos(a), cy + (r - 3) * math.sin(a), cx + (r - RING + 4) * math.cos(a), cy + (r - RING + 4) * math.sin(a)),
-               fill=GB.GOLD_D, width=3)
-    r2 = D / 2 + 2
-    d.ellipse((cx - r2, cy - r2, cx + r2, cy + r2), outline=col, width=7)
+    d.ellipse((cx - r - 5, cy - r - 5, cx + r + 5, cy + r + 5), fill=INK)      # thin dark outline
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=col)                      # solid speaker-colour ring
+    m = D / 2 - 1                                                               # hole for the face
+    hole = Image.new("L", (W, H), 0); ImageDraw.Draw(hole).ellipse((cx - m, cy - m, cx + m, cy + m), fill=255)
+    cv.putalpha(ImageChops.subtract(cv.split()[3], hole))
     if p.get("solo"):
         paste_c(cv, pill([(f"{p['solo'].upper()} SOLO", COL["solo"])], size=44, padx=20, pady=16, radius=22), 160, 168)
     cv.save(out)
