@@ -31,10 +31,10 @@ PILL = (238, 249, 250)
 INK = (16, 16, 24)
 GRAD = ((96, 40, 200), (10, 150, 90))           # purple -> green (top to bottom)
 import ghbrand as GB
-BUB = {"Sophie": (238, 268), "Aiden": (842, 268)}  # bubble centers
-D, RING = 352, 20                                  # face diameter, ring width
-BAND_Y, BAND_H = 600, 756                          # card camera band in the split layout
-SUB_Y = {"split": 1250, "full": 1655}               # subtitle pill centers
+BUB = {"Sophie": (160, 168), "Aiden": (920, 168)}  # bubble centers (simple layout: small, top corners)
+D, RING = 250, 12                                  # face diameter, ring width
+BAND_Y, BAND_H = 330, 1110                         # card camera band in the split layout
+SUB_Y = {"split": 1515, "full": 1640}               # subtitle pill centers
 SUB_H = 200
 
 
@@ -116,7 +116,7 @@ def pill(text_parts, size=70, padx=30, pady=24, radius=30, bg=(24, 16, 34)):
     return img
 
 
-def caption(parts, size=74):
+def caption(parts, size=56):
     """subtitle: chunky outlined words in the speaker colors (Gholdengo Haters style)."""
     f = font(size)
     w = int(sum(f.getlength(t) for t, _ in parts)) + 60
@@ -146,28 +146,17 @@ def paste_c(cv, sprite, cx, cy):
 
 
 def base_split(p, out):
-    """Gholdengo Haters base: gradient + coins, gold bars around the table band, logo, and the bottom panel
-    (A-style scoreboard on battle episodes, else the episode + challenge)."""
+    """simple Gholdengo Haters base: gradient + faint coins, thin gold lines around a big table, small logo at the top,
+    one small info line at the bottom (episode + challenge; the score sits there on battle episodes)."""
     cv = gradient()
     d = ImageDraw.Draw(cv)
-    d.rectangle((0, BAND_Y - 14, W, BAND_Y), fill=GB.GOLD); d.rectangle((0, BAND_Y + BAND_H, W, BAND_Y + BAND_H + 14), fill=GB.GOLD)
-    d.rectangle((0, BAND_Y - 18, W, BAND_Y - 14), fill=INK); d.rectangle((0, BAND_Y + BAND_H + 14, W, BAND_Y + BAND_H + 18), fill=INK)
-    if not p.get("solo"):
-        paste_c(cv, GB.coin(150), 540, 250)
-    lg = GB.logo(560)
-    paste_c(cv, lg, 540, 1478)
-    panel = (40, 1590, W - 40, 1830)
-    d.rounded_rectangle(panel, 44, fill=(14, 10, 20), outline=GB.GOLD, width=8)
-    if p.get("battle"):
-        d.text((270, 1640), "SOPHIE", font=font(62), fill=COL["Sophie"], anchor="mm", stroke_width=5, stroke_fill=INK)
-        d.text((810, 1640), "AIDEN", font=font(62), fill=COL["Aiden"], anchor="mm", stroke_width=5, stroke_fill=INK)
-        paste_c(cv, GB.outlined("VS", FONT, 84, GB.RED, sw=8), 540, 1706)
-    else:
-        d.text((540, 1650), f"EPISODE {p['episode']}", font=font(60), fill=GB.GOLD, anchor="mm", stroke_width=5, stroke_fill=INK)
-        txt = p["challenge"].upper()
-        sz = 54
-        while font(sz).getlength(txt) > 940 and sz > 30: sz -= 2
-        d.text((540, 1745), txt, font=font(sz), fill=(255, 255, 255), anchor="mm", stroke_width=4, stroke_fill=INK)
+    d.rectangle((0, BAND_Y - 8, W, BAND_Y), fill=GB.GOLD); d.rectangle((0, BAND_Y + BAND_H, W, BAND_Y + BAND_H + 8), fill=GB.GOLD)
+    paste_c(cv, GB.logo(400), 540, 168)
+    if not p.get("battle"):
+        txt = f"EP {p['episode']}  \u2022  {p['challenge'].upper()}"
+        sz = 40
+        while font(sz).getlength(txt) > 980 and sz > 24: sz -= 2
+        d.text((540, 1612), txt, font=font(sz), fill=(255, 255, 255), anchor="mm", stroke_width=4, stroke_fill=INK)
     cv.save(out)
 
 
@@ -186,10 +175,8 @@ def bubbles_png(p, out, only):
                fill=GB.GOLD_D, width=3)
     r2 = D / 2 + 2
     d.ellipse((cx - r2, cy - r2, cx + r2, cy + r2), outline=col, width=7)
-    tag = GB.outlined(only.upper(), FONT, 52, col, sw=7)
-    paste_c(cv, tag, cx, cy + D / 2 + RING + 30)
     if p.get("solo"):
-        paste_c(cv, pill([(f"{p['solo'].upper()} SOLO", COL["solo"])], size=74, padx=30, pady=26, radius=34), 336, 215)
+        paste_c(cv, pill([(f"{p['solo'].upper()} SOLO", COL["solo"])], size=44, padx=20, pady=16, radius=22), 160, 168)
     cv.save(out)
 
 
@@ -198,7 +185,7 @@ def who_list(p):
 
 
 def bubble_center(p, who):
-    return (842, 280) if p.get("solo") else BUB[who]
+    return BUB["Aiden"] if p.get("solo") else BUB[who]
 
 
 def presence(p, T, who):
@@ -262,17 +249,11 @@ def score_pngs(p, T, outdir):
     for i, (a, b, sc) in enumerate(states):
         cv = Image.new("RGBA", (W, 200), (0, 0, 0, 0))
         d = ImageDraw.Draw(cv)
-        for who, x in (("Sophie", 270), ("Aiden", 810)):
+        d.text((540, 100), "VS", font=font(48), fill=GB.RED, anchor="mm", stroke_width=5, stroke_fill=INK)
+        for who, x, sgn in (("Sophie", 470, -1), ("Aiden", 610, 1)):
             n = sc[who]
-            if n == 0:
-                d.text((x, 100), "0 HITS", font=font(50), fill=(150, 140, 160), anchor="mm")
-            elif n <= 4:
-                c = GB.coin(70, slash=False)
-                for k in range(n):
-                    cv.alpha_composite(c, (int(x - n * 39 + k * 78 + 4), 65))
-            else:
-                cv.alpha_composite(GB.coin(70, slash=False), (x - 95, 65))
-                d.text((x + 30, 100), f"x{n}", font=font(66), fill=GB.GOLD, anchor="mm", stroke_width=6, stroke_fill=INK)
+            label = f"{who.upper()} {n}"
+            d.text((x, 100), label, font=font(46), fill=COL[who], anchor="rm" if sgn < 0 else "lm", stroke_width=5, stroke_fill=INK)
         path = os.path.join(outdir, f"score_{i}.png"); cv.save(path)
         out.append((a, b, path))
     return out
@@ -509,7 +490,7 @@ def build(p, pieces, tag, test=None):
         if TABLE:
             fc.append(f"[{cur}][{idx}:v]overlay=0:90:enable='between(t,{a:.3f},{b:.3f})'[sc{idx}]")
         else:
-            fc.append(f"[{cur}][{idx}:v]overlay=0:{1630}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
+            fc.append(f"[{cur}][{idx}:v]overlay=0:{1512}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
         cur, idx = f"sc{idx}", idx + 1
     fc.append(f"[{cur}]format=yuv420p[v]")
     mutex = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mute) or "0"
