@@ -31,10 +31,10 @@ PILL = (238, 249, 250)
 INK = (16, 16, 24)
 GRAD = ((96, 40, 200), (10, 150, 90))           # purple -> green (top to bottom)
 import ghbrand as GB
-BUB = {"Sophie": (160, 168), "Aiden": (920, 168)}  # bubble centers (simple layout: small, top corners)
-D, RING = 262, 14                                  # face diameter, ring width
-BAND_Y, BAND_H = 330, 1110                         # card camera band in the split layout
-SUB_Y = {"split": 1515, "full": 1640}               # subtitle pill centers
+BUB = {"Sophie": (218, 200), "Aiden": (862, 200)}  # bubble centers (simple layout: small, top corners)
+D, RING = 356, 14                                  # face diameter, ring width
+BAND_Y, BAND_H = 410, 1080                         # card camera band in the split layout
+SUB_Y = {"split": 1565, "full": 1640}               # subtitle pill centers
 SUB_H = 200
 
 
@@ -155,7 +155,7 @@ def base_split(p, out):
         txt = f"EP {p['episode']}  \u2022  {p['challenge'].upper()}"
         sz = 40
         while font(sz).getlength(txt) > 980 and sz > 24: sz -= 2
-        d.text((540, 1612), txt, font=font(sz), fill=(255, 255, 255), anchor="mm", stroke_width=4, stroke_fill=INK)
+        d.text((540, 1660), txt, font=font(sz), fill=(255, 255, 255), anchor="mm", stroke_width=4, stroke_fill=INK)
     cv.save(out)
 
 
@@ -486,7 +486,7 @@ def build(p, pieces, tag, test=None):
         if TABLE:
             fc.append(f"[{cur}][{idx}:v]overlay=0:90:enable='between(t,{a:.3f},{b:.3f})'[sc{idx}]")
         else:
-            fc.append(f"[{cur}][{idx}:v]overlay=0:{1512}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
+            fc.append(f"[{cur}][{idx}:v]overlay=0:{1560}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
         cur, idx = f"sc{idx}", idx + 1
     fc.append(f"[{cur}]format=yuv420p[v]")
     mutex = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mute) or "0"
