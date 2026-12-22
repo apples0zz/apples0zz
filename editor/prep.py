@@ -48,10 +48,29 @@ def silence(p, key):
             f.write(f"{vals[i]}\t{vals[i+1]}\n")
 
 
+def _cuda_dlls():
+    """Windows: let CTranslate2 find cuBLAS/cuDNN from the pip packages (nvidia-cublas-cu12, nvidia-cudnn-cu12)
+    even when those folders aren't on PATH (otherwise: 'cublas64_12.dll is not found')."""
+    if os.name != "nt":
+        return
+    import importlib.util
+    for pkg in ("nvidia.cublas", "nvidia.cudnn"):
+        try:
+            spec = importlib.util.find_spec(pkg)
+        except ModuleNotFoundError:
+            continue
+        for root in (spec.submodule_search_locations or []) if spec else []:
+            b = os.path.join(root, "bin")
+            if os.path.isdir(b):
+                os.add_dll_directory(b)
+                os.environ["PATH"] = b + os.pathsep + os.environ.get("PATH", "")
+
+
 def transcribe(p, keys):
     import numpy as np
     from faster_whisper import WhisperModel
     if "--gpu" in sys.argv or os.environ.get("RIP_GPU") == "1":   # NVIDIA card: much faster transcription
+        _cuda_dlls()
         m = WhisperModel("medium.en", device="cuda", compute_type="float16")
     else:
         m = WhisperModel("medium.en", device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
