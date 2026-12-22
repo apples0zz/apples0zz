@@ -112,3 +112,27 @@ Rules for every style:
   smooth 1.1–1.3x zooms and no burst lines.
 - Style 6's SFX, but softer and quieter: a soft ding, a soft whoosh, and a lowercase "ding" tag on hits.
 - Style 7's memes, kept low-key: a small deep-fried Aiden photo labelled in lowercase ("aiden, fried"), no big stamps.
+
+## Card scanner + running $ totals (every style, every episode)
+
+See `docs/scanner_preview.jpg`. Everything here is free, with no keys or subscriptions.
+
+- **Prices and card info:** `editor/prices.py` (TCGdex: name, rarity, official image, and the TCGplayer market price in
+  USD, updated daily). Put every card pulled in the project as `"cards": [(cam_time, "Sophie"|"Aiden", set_id, number), ...]`.
+  Find set ids with `python3 editor/prices.py --sets` (for example me06 = Delta Reign, 30th = 30th Celebration).
+  Running `python3 editor/prices.py <project>` caches every price in `projects/<project>/prices.json` with the date.
+- **Totals start at $0.00** (never negative; pack cost is not subtracted). Each person's total sits in a small dark pill
+  under their face ring, in green (120,255,140) Anton. It counts up over ~0.7 s every time a card is added, and a
+  "+$X.XX" floats up from the pill.
+- **Every card counts** (commons too). Bulk cards are just a quick "+$0.10" float with no scanner, so the total
+  ticks along.
+- **The scanner, for hits (rare and up, or $2+):** when the card is revealed, cyan (80,240,255) corner brackets lock
+  onto the card, a laser line sweeps down it once with a soft glow, and "SCANNING..." shows. That takes 0.8 s, with a
+  soft scan "beep" from sfxlib. Then a result panel slides in at the top of the table (never over the captions): the
+  official card image from TCGdex, the NAME, the rarity · set and number, and the price, big, in green Anton, with "TCGplayer
+  market price" in small text. It holds 1.8–2.5 s, then slides off, and the price adds to that person's total.
+- **Finding which card is which:** the set is known from the pack being opened. Download that set's card images from
+  TCGdex (`https://api.tcgdex.net/v2/en/sets/<set_id>` lists them; each image is `<image>/low.png`). Then match the
+  card in the card-camera frame against them, using OpenCV ORB features on the card warped flat, or a perceptual hash.
+  Take the top 3 matches, confirm by eye, and fix any misses.
+- Put a small "Prices: TCGplayer market, <date>" note in the video description, not on screen.
