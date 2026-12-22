@@ -113,26 +113,25 @@ Rules for every style:
 - Style 6's SFX, but softer and quieter: a soft ding, a soft whoosh, and a lowercase "ding" tag on hits.
 - Style 7's memes, kept low-key: a small deep-fried Aiden photo labelled in lowercase ("aiden, fried"), no big stamps.
 
-## Card scanner + running $ totals (every style, every episode)
+## Running $ totals, card identification and "big hits of the set" (every style, every episode)
 
-See `docs/scanner_preview.jpg`. Everything here is free, with no keys or subscriptions.
+No scanner graphics on screen. Identifying cards happens behind the scenes, and only the dollar amounts show.
 
-- **Prices and card info:** `editor/prices.py` (TCGdex: name, rarity, official image, and the TCGplayer market price in
-  USD, updated daily). Put every card pulled in the project as `"cards": [(cam_time, "Sophie"|"Aiden", set_id, number), ...]`.
-  Find set ids with `python3 editor/prices.py --sets` (for example me06 = Delta Reign, 30th = 30th Celebration).
-  Running `python3 editor/prices.py <project>` caches every price in `projects/<project>/prices.json` with the date.
-- **Totals start at $0.00** (never negative; pack cost is not subtracted). Each person's total sits in a small dark pill
-  under their face ring, in green (120,255,140) Anton. It counts up over ~0.7 s every time a card is added, and a
-  "+$X.XX" floats up from the pill.
-- **Every card counts** (commons too). Bulk cards are just a quick "+$0.10" float with no scanner, so the total
-  ticks along.
-- **The scanner, for hits (rare and up, or $2+):** when the card is revealed, cyan (80,240,255) corner brackets lock
-  onto the card, a laser line sweeps down it once with a soft glow, and "SCANNING..." shows. That takes 0.8 s, with a
-  soft scan "beep" from sfxlib. Then a result panel slides in at the top of the table (never over the captions): the
-  official card image from TCGdex, the NAME, the rarity · set and number, and the price, big, in green Anton, with "TCGplayer
-  market price" in small text. It holds 1.8–2.5 s, then slides off, and the price adds to that person's total.
-- **Finding which card is which:** the set is known from the pack being opened. Download that set's card images from
-  TCGdex (`https://api.tcgdex.net/v2/en/sets/<set_id>` lists them; each image is `<image>/low.png`). Then match the
-  card in the card-camera frame against them, using OpenCV ORB features on the card warped flat, or a perceptual hash.
-  Take the top 3 matches, confirm by eye, and fix any misses.
-- Put a small "Prices: TCGplayer market, <date>" note in the video description, not on screen.
+- **Dollar totals replace the score** (`value_track()` in `build_rip.py`). VS episodes show "SOPHIE $12.40 VS AIDEN $3.10"
+  under the captions. The two sides can be anything: set `"sides": ["BLACK BOLT", "WHITE FLARE"]` in the project for a
+  set-vs-set episode, and give each card that side's name. Episodes that aren't a VS show one "TOTAL PULLED $x".
+  Totals start at **$0.00**, never negative, and pack cost is not subtracted. Each card counts up over 0.7 s, with a
+  "+$x.xx" floating up. Every card counts, commons too.
+- **Cards:** `"cards": [(cam_time, side, set_id, number), ...]` in the project. Prices are free: `editor/prices.py` uses
+  TCGdex, which gives the TCGplayer market price in USD, updated daily. They're cached with the date in
+  `projects/<p>/prices.json`. Set ids come from `python3 editor/prices.py --sets` (me06 Delta Reign, me05 Pitch Black,
+  me04 Chaos Rising, me03 Perfect Order, me02.5 Ascended Heroes, 30th 30th Celebration...).
+- **Working out which card is which:** `python3 editor/identify.py <project> <cam_time> <set_id> [more set ids]` matches
+  the card-camera frame against that set's official images. Use the "whole frame" line: it works for cards held in a
+  hand. On episode 5 it found Erika's Bellsprout (score 80) and Togekiss (43), and the next-best guesses scored 33 or
+  less. A score above ~30 is reliable. Below that, look at the frame and confirm by eye. Step through each pack about
+  every 1–1.5 s while the cards are being flipped, and list every card.
+- **"Big hits of the set":** when we say "these are the big hits of the set", "top chase", "what we're hunting for" and
+  so on, add `"set_hits": [(cam_time, set_id, seconds)]`. The top 5 cards of that set by price pop in one by one over
+  the table, with prices and a title, plus a sparkle and a whoosh. Find these moments with
+  `python3 editor/sethits.py <project> --find`. On episode 5 it finds 300.1 ("my top chase currently mega Rayquaza").

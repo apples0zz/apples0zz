@@ -151,7 +151,7 @@ def base_split(p, out):
     cv = gradient()
     d = ImageDraw.Draw(cv)
     d.rectangle((0, BAND_Y - 8, W, BAND_Y), fill=GB.GOLD); d.rectangle((0, BAND_Y + BAND_H, W, BAND_Y + BAND_H + 8), fill=GB.GOLD)
-    if not p.get("battle"):
+    if not p.get("battle") and not p.get("cards"):
         txt = f"EP {p['episode']}  \u2022  {p['challenge'].upper()}"
         sz = 40
         while font(sz).getlength(txt) > 980 and sz > 24: sz -= 2
@@ -278,6 +278,94 @@ def score_counts(p, T):
     for t, who in ev:
         s[who] += 1; out.append(dict(s))
     return out
+
+
+# ---------------------------------------------------------------- running $ totals (replace the score)
+GREEN = (120, 255, 140)
+
+
+def sides(p):
+    """the two sides of a VS episode: people ("Sophie", "Aiden") or anything else ("BLACK BOLT", "WHITE FLARE")."""
+    return p.get("sides") or (["Sophie", "Aiden"] if p.get("battle") else ["TOTAL"])
+
+
+def side_color(p, name, i):
+    return COL.get(name, (GB.GOLD, (80, 240, 255))[i % 2])
+
+
+def value_track(p, T, total, out):
+    """RGBA qtrle strip (1080x200): "SOPHIE $12.40  VS  AIDEN $3.10" (or one TOTAL). Starts at $0.00; each card's price
+    counts up over 0.7 s with a "+$x.xx" floating up. Cards: p["cards"] = [(cam_t, side, set_id, number, ...)]."""
+    import prices
+    cache = prices.resolve(p)
+    names = sides(p)
+    ev = []
+    for c in p.get("cards", []):
+        t = T.at("cam", c[0])
+        side = c[1] if c[1] in names else names[0]
+        if t is not None:
+            ev.append((t, side, cache.get(prices.key(c), {}).get("price", 0.0)))
+    ev.sort()
+    n = int(round(total * FPS)) + 1
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x200",
+                             "-r", "30000/1001", "-i", "-", "-c:v", "qtrle", out], stdin=subprocess.PIPE)
+    fn, fa, fp = font(46), ImageFont.truetype(GB.HEAVY, 60), ImageFont.truetype(GB.HEAVY, 40)
+    cache_img, k = {}, 0
+    done = {s_: 0.0 for s_ in names}
+    for i in range(n):
+        t = i / FPS
+        shown, floats = dict(done), []
+        while k < len(ev) and ev[k][0] + 0.7 <= t:      # finished count-ups
+            done[ev[k][1]] += ev[k][2]; k += 1
+        shown = dict(done)
+        for t0, side, v in ev[k:]:
+            if t0 > t:
+                break
+            u = (t - t0) / 0.7
+            shown[side] += v * (1 - (1 - u) ** 3)
+        for t0, side, v in ev:
+            if t0 <= t < t0 + 1.2 and v >= 0.01:
+                floats.append((side, v, (t - t0) / 1.2))
+            if t0 > t:
+                break
+        key_ = (tuple(round(shown[s_], 2) for s_ in names), tuple((s_, round(v, 2), round(u, 2)) for s_, v, u in floats))
+        if key_ not in cache_img:
+            if len(cache_img) > 400: cache_img.clear()
+            cv = Image.new("RGBA", (W, 200), (0, 0, 0, 0)); d = ImageDraw.Draw(cv)
+            xs = {}
+            if len(names) == 2:
+                d.text((540, 130), "VS", font=font(44), fill=GB.RED, anchor="mm", stroke_width=5, stroke_fill=INK)
+                for j, (s_, anchor_x, side_) in enumerate(((names[0], 478, "r"), (names[1], 602, "l"))):
+                    amt = f"${shown[s_]:,.2f}"
+                    lab = s_.upper() + " "
+                    col = side_color(p, s_, j)
+                    if side_ == "r":
+                        x = anchor_x - fa.getlength(amt)
+                        d.text((x, 130), amt, font=fa, fill=GREEN, anchor="lm", stroke_width=5, stroke_fill=INK)
+                        d.text((x, 130), lab, font=fn, fill=col, anchor="rm", stroke_width=5, stroke_fill=INK)
+                        xs[s_] = x + fa.getlength(amt) / 2
+                    else:
+                        d.text((anchor_x, 130), lab, font=fn, fill=col, anchor="lm", stroke_width=5, stroke_fill=INK)
+                        x = anchor_x + fn.getlength(lab)
+                        d.text((x, 130), amt, font=fa, fill=GREEN, anchor="lm", stroke_width=5, stroke_fill=INK)
+                        xs[s_] = x + fa.getlength(amt) / 2
+            else:
+                s_ = names[0]; amt = f"${shown[s_]:,.2f}"
+                lab = "TOTAL PULLED "
+                wd = fn.getlength(lab) + fa.getlength(amt); x = 540 - wd / 2
+                d.text((x, 130), lab, font=fn, fill=(255, 255, 255), anchor="lm", stroke_width=5, stroke_fill=INK)
+                d.text((x + fn.getlength(lab), 130), amt, font=fa, fill=GREEN, anchor="lm", stroke_width=5, stroke_fill=INK)
+                xs[s_] = x + fn.getlength(lab) + fa.getlength(amt) / 2
+            for s_, v, u in key_[1]:
+                if s_ not in xs: continue
+                y = 85 - 55 * u; a_ = int(255 * min(1, (1 - u) * 2.5))
+                lay = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+                ImageDraw.Draw(lay).text((xs[s_], y), f"+${v:,.2f}", font=fp, fill=GREEN + (255,), anchor="mm", stroke_width=4, stroke_fill=INK + (255,))
+                lay.putalpha(lay.split()[3].point(lambda q: q * a_ // 255))
+                cv.alpha_composite(lay)
+            cache_img[key_] = cv.tobytes()
+        proc.stdin.write(cache_img[key_])
+    proc.stdin.close(); proc.wait()
 
 
 # ---------------------------------------------------------------- subtitles (one pill, colored per speaker)
@@ -419,7 +507,10 @@ def build(p, pieces, tag, test=None):
     subs.write_srt([dict(a=l["a"], b=l["b"], spk=l["words"][0][1], text=" ".join(w for w, _ in l["words"])) for l in lines],
                    g("subs.srt"))
     sub_track(lines, total, g("subs.mov"))
-    scores = score_pngs(p, T, outdir)
+    scores = [] if p.get("cards") else score_pngs(p, T, outdir)
+    has_vals = bool(p.get("cards"))
+    if has_vals:
+        value_track(p, T, total, g("vals.mov"))
     if TABLE:   # top strip: episode pill, plus the live score on battle episodes
         scores = table_tops(p, T, scores, outdir)
 
@@ -450,6 +541,10 @@ def build(p, pieces, tag, test=None):
                 d_ = x["b"] - x["a"] + 0.06
                 place(oa, sfxlib.bleep(d_), 0.22); mute.append((oa, oa + d_))
     sfx_wav, mus_wav = g("sfx.wav"), g("music.wav")
+    for ct, _set, _secs in p.get("set_hits", []):
+        et = T.at("cam", ct)
+        if et is not None:
+            place(et, "sparkle", 0.3); place(max(0, et - 0.1), "softwhoosh", 0.3)
     music.write_wav(sfx_wav, np.repeat(np.clip(track, -1, 1)[:, None], 2, axis=1))
     music.bed(mus_wav, total, [(0.0, total, p.get("music", [738, 282, 970, 400]))])
 
@@ -480,6 +575,8 @@ def build(p, pieces, tag, test=None):
     fc += [f"[{cur}]null[r]",
            f"[r][5:v]overlay=0:y='if({windows_expr(full)},{SUB_Y['full'] - SUB_H // 2},{SUB_Y['split'] - SUB_H // 2})':eof_action=pass[sb]"]
     cur, idx = "sb", 8
+    if has_vals:   # running $ totals (input 3)
+        fc.append(f"[{cur}][3:v]overlay=0:{1560 if not TABLE else 90}:eof_action=pass[vals]"); cur = "vals"
     extra_in = []
     for a, b, png in scores:
         extra_in += ["-i", png]
@@ -488,6 +585,18 @@ def build(p, pieces, tag, test=None):
         else:
             fc.append(f"[{cur}][{idx}:v]overlay=0:{1560}:enable='between(t,{a:.3f},{b:.3f})*not({windows_expr(full)})'[sc{idx}]")
         cur, idx = f"sc{idx}", idx + 1
+    # "big hits of the set" lineups (qtrle clips over the table band)
+    clip_in = []
+    for j, (ct, set_id, secs) in enumerate(p.get("set_hits", [])):
+        et = T.at("cam", ct)
+        if et is None:
+            continue
+        import sethits
+        clip = sethits.render(set_id, secs, g(f"sethits_{j}.mov"))
+        k = 8 + len(extra_in) // 2 + len(who) + len(clip_in)
+        clip_in += ["-i", clip]
+        fc += [f"[{k}:v]setpts=PTS+{et:.3f}/TB[sh{j}]", f"[{cur}][sh{j}]overlay=0:{BAND_Y}:eof_action=pass[shv{j}]"]
+        cur = f"shv{j}"
     fc.append(f"[{cur}]format=yuv420p[v]")
     mutex = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in mute) or "0"
     fc += [f"[0:a]volume=0:enable='{mutex}',highpass=f=70,acompressor=threshold=-22dB:ratio=3.5:attack=8:release=180:makeup=2,asplit=2[voice][sc]",
@@ -497,12 +606,14 @@ def build(p, pieces, tag, test=None):
     fcp = g("fc.txt"); open(fcp, "w").write(";\n".join(fc))
     out = os.path.join(p["work"], "out", f"{p['name']}_{tag}_master.mp4")
     args = ["-i", cam_cut, "-i", pov_cut, "-loop", "1", "-framerate", "30000/1001", "-i", g("base.png"),
-            "-loop", "1", "-framerate", "30000/1001", "-i", g("base.png"), "-loop", "1", "-framerate", "30000/1001", "-i", g("mask.png"),
+            *(["-i", g("vals.mov")] if has_vals else ["-loop", "1", "-framerate", "30000/1001", "-i", g("base.png")]),
+            "-loop", "1", "-framerate", "30000/1001", "-i", g("mask.png"),
             "-i", g("subs.mov"), "-i", sfx_wav, "-i", mus_wav]
     for w_ in who:
         extra_in += ["-i", g(f"ring_{w_}.png")]
     for e in range(0, len(extra_in), 2):
         args += ["-loop", "1", "-framerate", "30000/1001"] + extra_in[e:e + 2]
+    args += clip_in
     lim = ["-t", str(test)] if test else ["-t", f"{total:.3f}"]
     sh(["ffmpeg", "-hide_banner", "-y", *args, "-filter_complex_script", fcp, "-map", "[v]", "-map", "[a]", *lim,
         *venc(19), "-r", "30000/1001",
